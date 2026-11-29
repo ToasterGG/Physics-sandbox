@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Physics Sandbox</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1117;font:12px system-ui,sans-serif;color:#e6edf3;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.p{position:fixed;background:rgba(22,27,34,.84);backdrop-filter:blur(8px);border:1px solid #30363d;border-radius:10px;padding:8px;z-index:5;box-sizing:border-box}
+#tp{top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));width:fit-content;max-width:calc(100vw - 16px);margin:0 auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center}
+#lf{top:calc(var(--th,56px) + 16px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));width:118px;max-height:calc(100dvh - var(--th,56px) - 32px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:auto;touch-action:pan-y;overscroll-behavior:contain}
+#rt{top:calc(var(--th,56px) + 16px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));width:208px;max-height:calc(100dvh - var(--th,56px) - 32px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow:auto;touch-action:pan-y;overscroll-behavior:contain}
+button,select{background:#21262d;color:inherit;border:1px solid #30363d;border-radius:6px;padding:5px 8px;font:inherit;cursor:pointer}
+button:hover{border-color:#58a6ff}button,select{touch-action:manipulation}button.on{background:#1f6feb;border-color:#58a6ff}
+h4{margin:8px 0 4px;font-size:12px;color:#8b949e;font-weight:600}h4:first-child{margin-top:0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:4px}.g button{padding:5px 2px}
+label{display:block;margin:4px 0}label b{float:right;font-weight:500;color:#58a6ff}
+input[type=range]{width:100%;margin:2px 0;accent-color:#58a6ff}
+label.c{display:flex;gap:6px;align-items:center}select{width:100%}
+#hint{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom,0px));left:8px;right:8px;width:fit-content;margin:0 auto;background:rgba(22,27,34,.84);border:1px solid #30363d;border-radius:8px;padding:5px 12px;z-index:5;pointer-events:none;max-width:80vw;text-align:center}
+[hidden],.off{display:none!important}
+#qa{bottom:calc(50px + env(safe-area-inset-bottom,0px));left:8px;right:8px;width:fit-content;margin:0 auto;display:flex;gap:6px}
+@media(max-width:700px){.lg{display:none}#lf{width:150px}#rt{width:min(236px,calc(100vw - 16px))}button,select{padding:9px 11px;font-size:13px}.g button{padding:9px 2px}input[type=range]{height:30px}h4{font-size:13px}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="p" id="tp">
+<button id="bp" class="on">Play</button><button id="bs">Step<span class="lg"> 1 frame</span></button>
+<label class="c" style="margin:0">Speed <input type="range" id="ts" min=".1" max="2" step=".1" value="1" style="width:90px"><b id="v_ts" style="float:none">1</b>x</label>
+<button id="bc">Clear All</button><button id="br">Reset<span class="lg"> to Snapshot</span></button><button id="bl">Tools</button><button id="bg">Settings</button></div>
+<div class="p" id="lf"></div><div class="p" id="rt"></div><div class="p" id="qa" hidden><button id="ql">&#8634; Rotate</button><button id="qr">&#8635; Rotate</button><button id="qd">Delete</button></div><div id="hint"></div>
+<script>
+const $=i=>document.getElementById(i),V=Matter.Vector,{Engine,Bodies,Body,Composite:Cm,Constraint:Cn,Query,Events}=Matter;
+const eng=Engine.create({positionIterations:10,velocityIterations:8,constraintIterations:4}),W=eng.world,cv=$('c'),cx=cv.getContext('2d');
+const env={gx:0,gy:1,drag:.01,walls:true},mat={size:30,teeth:10,den:1,res:.3,fri:.4,st:false};
+const COL={circle:'#58a6ff',box:'#d29922',tri:'#f78166',hex:'#a371f7',gear:'#3fb950',wall:'#8b949e',balloon:'#ff7bb5',switch:'#e3b341',plate:'#79c0ff',emitter:'#ff9f43'};
+const STK=['wall','switch','plate','emitter'],NM=STK,CN=['pin','weld','rope','spring','pulley','wire'];
+let Z=1,vw=innerWidth,vh=innerHeight,items=[],joints=[],bounds=[],tool='select',sel=null,selJ=null,run=false,snap=null,pend=[],mouse={x:0,y:0},drag=null,wst=null,spd=1,tick=0;
+const HINT={select:'Drag objects. Wheel or R rotates. Click a joint to edit it.',delete:'Click an object or joint to delete it.',wall:'Drag to draw a wall or ramp.',pin:'Click where two objects overlap, or one object to pin it to the background.',weld:'Click two objects to weld them. One object plus empty space freezes it.',rope:'Click point A, then point B. Empty space becomes a fixed anchor.',spring:'Click point A, then point B. Empty space becomes a fixed anchor.',pulley:'Click weight A, weight B, then where the pulley wheel goes.',wire:'Click a switch or plate, then a motor or emitter.'};
+const hint=t=>$('hint').textContent=t;
+const wp=(b,p)=>b?V.add(b.position,V.rotate(p,b.angle)):p,loc=(b,w)=>b?V.rotate(V.sub(w,b.position),-b.angle):{x:w.x,y:w.y},dist=(a,b)=>V.magnitude(V.sub(a,b));
+/* ---------- UI ---------- */
+const GR=[['Tools',[['select','Select'],['delete','Delete']]],['Shapes',[['circle','Ball'],['box','Box'],['tri','Triangle'],['hex','Hexagon'],['gear','Gear'],['balloon','Balloon'],['wall','Wall / Ramp']]],['Connect',[['pin','Pin'],['weld','Weld'],['rope','Rope'],['spring','Spring'],['pulley','Pulley'],['wire','Wire']]],['Logic',[['switch','Switch'],['plate','Plate'],['emitter','Emitter']]]];
+$('lf').innerHTML=GR.map(([g,l])=>`<h4>${g}</h4><div class="g">${l.map(([t,n])=>`<button data-t="${t}">${n}</button>`).join('')}</div>`).join('');
+const R=(id,l,mn,mx,s,v)=>`<label>${l}<b id="v_${id}">${v}</b><input type="range" id="${id}" min="${mn}" max="${mx}" step="${s}" value="${v}"></label>`;
+$('rt').innerHTML=`<h4>Environment</h4>${R('gx','Gravity X',-2,2,.1,0)}${R('gy','Gravity Y',-2,2,.1,1)}${R('drag','Air drag',0,.1,.005,.01)}<label class="c"><input type="checkbox" id="bw" checked> Boundary walls</label>
+<h4>Spawn / Material</h4>${R('size','Size',10,80,1,30)}${R('teeth','Gear teeth',6,20,1,10)}${R('den','Density',.1,10,.1,1)}${R('res','Bounciness',0,1,.05,.3)}${R('fri','Friction',0,1,.05,.4)}<label class="c"><input type="checkbox" id="stc"> Static / freeze in place</label>
+<div id="sm" hidden><h4>Motor</h4><label class="c"><input type="checkbox" id="men"> Attach motor</label><label class="c"><input type="checkbox" id="mon" checked> Running</label>${R('rpm','RPM',1,120,1,30)}<select id="mdir"><option value="1">Clockwise</option><option value="-1">Counter-clockwise</option></select></div>
+<div id="st" hidden><h4>Trigger</h4><label class="c"><input type="checkbox" id="tgl"> Active</label></div>
+<div id="sj" hidden><h4>Joint</h4>${R('jk','Stiffness',.005,1,.005,.03)}${R('jd','Damping',0,.5,.01,.03)}${R('jl','Length',20,700,1,200)}</div>
+<h4>Presets</h4><select id="pre"><option value="">Load a preset...</option><option value="newton">Newton\u2019s cradle</option><option value="gears">Interlocking gear train</option><option value="pulley">Pulley elevator</option><option value="rube">Rube Goldberg chain</option></select>`;
+const set=(i,v)=>{$(i).value=v;$('v_'+i).textContent=+(+v).toFixed(3)};
+const H={gx:v=>env.gx=v,gy:v=>env.gy=v,drag:v=>{env.drag=v;items.forEach(b=>b.frictionAir=v)},bw:v=>{env.walls=v;walls()},ts:v=>spd=v,
+size:v=>{mat.size=v;if(sel&&sel.sp.size&&!['gear','wall'].includes(sel.k)){Body.scale(sel,v/sel.sp.size,v/sel.sp.size);sel.sp.size=v}},teeth:v=>mat.teeth=v,
+den:v=>{mat.den=v;if(sel){sel.den=v;if(!sel.isStatic)Body.setDensity(sel,v*.001)}},res:v=>{mat.res=v;if(sel)sel.restitution=v},fri:v=>{mat.fri=v;if(sel)sel.friction=v},
+stc:v=>{if(sel)Body.setStatic(sel,v);else mat.st=v},men:v=>sel&&setMotor(sel,v),mon:v=>sel&&(sel.mot.on=v),rpm:v=>sel&&(sel.mot.rpm=v),mdir:v=>sel&&(sel.mot.dir=+v),
+tgl:v=>{if(sel)sel.k=='emitter'?sel.on=v:sel.act=v},jk:v=>selJ&&(selJ.k=v),jd:v=>selJ&&(selJ.d=v),jl:v=>selJ&&(selJ.len=v),pre:v=>v&&preset(v)};
+const setS=(i,v)=>{set(i,v);H[i](v)};
+document.addEventListener('input',e=>{const t=e.target,f=H[t.id];if(!f)return;if(t.type=='range'){$('v_'+t.id).textContent=+(+t.value).toFixed(3);f(+t.value)}else f(t.type=='checkbox'?t.checked:t.value)});
+function showSel(){const b=sel,j=selJ;$('qa').hidden=!(b||j);$('ql').hidden=$('qr').hidden=!b;$('sm').hidden=!(b&&!NM.includes(b.k));$('st').hidden=!(b&&(b.k=='switch'||b.k=='emitter'));$('sj').hidden=!(j&&(j.t=='rope'||j.t=='spring'));
+if(b){set('den',b.den);set('res',b.restitution);set('fri',b.friction);set('size',b.sp.size||mat.size);$('stc').checked=b.isStatic;$('men').checked=!!b.mot.en;$('mon').checked=b.mot.on;set('rpm',b.mot.rpm);$('mdir').value=b.mot.dir;$('tgl').checked=b.k=='emitter'?b.on:b.act}else $('stc').checked=mat.st;
+if(j&&!$('sj').hidden){set('jk',j.k);set('jd',j.d);set('jl',j.len)}}
+function setTool(t){tool=t;pend=[];wst=null;document.querySelectorAll('#lf button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));hint(HINT[t]||'Click to place. Gears snap and mesh with neighbours.')}
+$('lf').addEventListener('click',e=>{const t=e.target.dataset.t;if(t){setTool(t);e.target.blur();if(narrow())$('lf').classList.add('off')}});
+function setRun(v){if(v&&!run)snap=ser();run=v;$('bp').textContent=v?'Pause':'Play';$('bp').classList.toggle('on',v)}
+$('bp').onclick=e=>{setRun(!run);e.target.blur()};$('bs').onclick=e=>{setRun(false);stepN();e.target.blur()};
+$('bc').onclick=e=>{setRun(false);clr();e.target.blur()};$('br').onclick=e=>{e.target.blur();if(!snap)return hint('No snapshot yet. Press Play to save one.');setRun(false);load(snap)};
+/* ---------- scene ---------- */
+function walls(){Cm.remove(W,bounds);bounds=[];if(!env.walls)return;const w=vw,h=vh,t=80,o={isStatic:true,friction:.5};bounds=[Bodies.rectangle(w/2,h+t/2,w*3,t,o),Bodies.rectangle(w/2,-t/2,w*3,t,o),Bodies.rectangle(-t/2,h/2,t,h*3,o),Bodies.rectangle(w+t/2,h/2,t,h*3,o)];Cm.add(W,bounds)}
+function resize(){const d=devicePixelRatio||1;Z=Math.max(.5,Math.min(1,innerWidth/700));vw=innerWidth/Z;vh=innerHeight/Z;cv.width=innerWidth*d;cv.height=innerHeight*d;cx.setTransform(d*Z,0,0,d*Z,0,0);walls();pos()}
+addEventListener('resize',resize);
+const narrow=()=>innerWidth<700,pos=()=>document.documentElement.style.setProperty('--th',$('tp').offsetHeight+'px');
+function tog(id,o){const e=$(id);e.classList.toggle('off');if(narrow()&&!e.classList.contains('off'))$(o).classList.add('off');pos()}
+$('bl').onclick=e=>{tog('lf','rt');e.target.blur()};$('bg').onclick=e=>{tog('rt','lf');e.target.blur()};
+function add(s){const k=s.kind,x=s.x,y=s.y,r=s.size||30;let b;
+if(k=='circle'||k=='balloon')b=Bodies.circle(x,y,r);else if(k=='box')b=Bodies.rectangle(x,y,s.w||r*2,s.h||r*1.4);else if(k=='tri')b=Bodies.polygon(x,y,3,r);else if(k=='hex')b=Bodies.polygon(x,y,6,r);
+else if(k=='wall')b=Bodies.rectangle(x,y,s.len,14);else if(k=='switch')b=Bodies.rectangle(x,y,38,24);else if(k=='plate')b=Bodies.rectangle(x,y,90,12);else if(k=='emitter')b=Bodies.rectangle(x,y,34,34);
+else{const n=s.teeth||10,Rr=n*5,q=[Bodies.circle(x,y,Rr,{},24)];for(let i=0;i<n;i++){const a=i*2*Math.PI/n;q.push(Bodies.rectangle(x+Math.cos(a)*(Rr+4.5),y+Math.sin(a)*(Rr+4.5),13,14,{angle:a}))}b=Body.create({parts:q});Body.setPosition(b,{x,y});b.R=Rr}
+Body.setAngle(b,s.a||0);const den=s.den??1;Object.assign(b,{k,sp:s,den,restitution:s.res??.3,friction:s.fri??.4,frictionAir:env.drag,on:s.on??true,act:!!s.act,mot:{en:0,on:true,rpm:30,dir:1,...s.mot}});
+if(k=='gear'){b.restitution=0;b.friction=.3}
+if(STK.includes(k)||s.st)Body.setStatic(b,true);else Body.setDensity(b,(k=='balloon'?den*.25:den)*.001);
+Cm.add(W,b);items.push(b);if(b.mot.en)setMotor(b,1);return b}
+function setMotor(b,en){b.mot.en=!!en;if(en&&!b.mp){b.mp=Cn.create({pointA:{x:b.position.x,y:b.position.y},bodyB:b,pointB:{x:0,y:0},length:0,stiffness:1});Cm.add(W,b.mp)}else if(!en&&b.mp){Cm.remove(W,b.mp);b.mp=null}}
+function link(j){const{a,b,t}=j,cs=[],C=o=>cs.push(Cn.create(o));
+if(t=='pin')C({bodyA:a,pointA:j.pa,bodyB:b,pointB:j.pb,length:0,stiffness:.9});
+else if(t=='rope'||t=='spring')C({bodyA:a,pointA:j.pa,bodyB:b,pointB:j.pb,length:j.len,stiffness:t=='rope'?1:j.k,damping:j.d});
+else if(t=='weld'){const p=a.position,q=dist(b.position,p)>10?b.position:V.add(p,{x:25,y:0}),g=a.collisionFilter.group||b.collisionFilter.group||-a.id;a.collisionFilter.group=b.collisionFilter.group=g;[p,q].forEach(w=>C({bodyA:a,pointA:loc(a,w),bodyB:b,pointB:loc(b,w),length:0,stiffness:.9}))}
+else if(t=='pulley'){j.L=j.L||dist(wp(a,j.pa),j.P)+dist(wp(b,j.pb),j.P);[[a,j.pa],[b,j.pb]].forEach(([o,pt])=>C({bodyA:o,pointA:pt,pointB:j.P,length:j.L/2,stiffness:1,damping:.05}))}
+j.cs=cs;if(cs.length)Cm.add(W,cs);joints.push(j);return j}
+function dj(j){Cm.remove(W,j.cs);joints.splice(joints.indexOf(j),1);if(selJ==j){selJ=null;showSel()}}
+function del(b){joints.filter(j=>j.a==b||j.b==b).forEach(dj);if(b.mp)Cm.remove(W,b.mp);Cm.remove(W,b);items.splice(items.indexOf(b),1);if(drag&&drag.b==b)drag=null;if(sel==b){sel=null;showSel()}}
+function clr(){items.slice().forEach(del);joints.slice().forEach(dj);pend=[];sel=selJ=null;showSel()}
+const ser=()=>({b:items.filter(b=>!b.em).map(b=>({...b.sp,x:b.position.x,y:b.position.y,a:b.angle,st:b.isStatic,den:b.den,res:b.restitution,fri:b.friction,mot:{...b.mot},on:b.on,act:b.act,id:b.id})),j:joints.map(j=>({t:j.t,a:j.a?j.a.id:-1,b:j.b?j.b.id:-1,pa:j.pa&&{...j.pa},pb:j.pb&&{...j.pb},len:j.len,k:j.k,d:j.d,P:j.P&&{...j.P},L:j.L}))});
+function load(d){clr();const m={};d.b.forEach(s=>m[s.id]=add({...s}));d.j.forEach(j=>link({...j,a:m[j.a]||null,b:m[j.b]||null,pa:j.pa&&{...j.pa},pb:j.pb&&{...j.pb}}))}
+const wl=(x1,y1,x2,y2)=>add({kind:'wall',x:(x1+x2)/2,y:(y1+y2)/2,len:Math.hypot(x2-x1,y2-y1),a:Math.atan2(y2-y1,x2-x1)});
+function mesh(g,n,al,den=1){const Rr=n*5,D=g.R+Rr+12.5,T=2*Math.PI,sg=(((al-g.angle)/(T/g.sp.teeth))%1+1)%1,sn=((.5-sg)%1+1)%1;
+return add({kind:'gear',x:g.position.x+Math.cos(al)*D,y:g.position.y+Math.sin(al)*D,teeth:n,a:al+Math.PI-sn*T/n,den})}
+/* ---------- simulation ---------- */
+function pre(){tick++;eng.gravity.x=env.gx;eng.gravity.y=env.gy;const dyn=items.filter(o=>!o.isStatic);
+items.forEach(b=>{b.hw=0;b.sg=0;b.run=0});joints.forEach(j=>{if(j.t=='wire'){j.b.hw=1;if(j.a.act)j.b.sg=1}});
+items.forEach(b=>{if(b.k=='plate')b.act=Query.region(dyn,{min:{x:b.bounds.min.x,y:b.bounds.min.y-5},max:b.bounds.max}).length>0});
+items.forEach(b=>{if(b.mot.en&&(b.hw?b.sg:b.mot.on)){b.run=1;Body.setAngularVelocity(b,b.mot.dir*b.mot.rpm*Math.PI/1800)}
+if(b.k=='balloon'){const f=b.mass*eng.gravity.scale*1.7;Body.applyForce(b,b.position,{x:-env.gx*f,y:-env.gy*f})}});
+joints.forEach(j=>{if(j.t=='rope'){const c=j.cs[0],[p,q]=ends(j);c.length=j.len;c.damping=j.d;c.stiffness=dist(p,q)>=j.len?1:0}
+else if(j.t=='spring'){const c=j.cs[0];c.length=j.len;c.stiffness=j.k;c.damping=j.d}
+else if(j.t=='pulley'){const p=wp(j.a,j.pa),q=wp(j.b,j.pb),dA=dist(p,j.P),dB=dist(q,j.P),[c1,c2]=j.cs;c1.length=Math.max(8,j.L-dB);c2.length=Math.max(8,j.L-dA);c1.stiffness=dA>=c1.length?1:0;c2.stiffness=dB>=c2.length?1:0}});
+if(tick%40==0)items.filter(b=>b.k=='emitter'&&(b.hw?b.sg:b.on)).forEach(b=>{const q=V.add(b.position,V.rotate({x:0,y:26},b.angle)),o=add({kind:'circle',x:q.x,y:q.y,size:9});o.em=1;Body.setVelocity(o,V.rotate({x:0,y:5},b.angle));const e=items.filter(z=>z.em);if(e.length>60)del(e[0])})}
+Events.on(eng,'beforeUpdate',pre);
+function stepN(){const n=spd>1?2:1;for(let i=0;i<n;i++)Engine.update(eng,16.667*spd/n)}
+function ends(j){const{a,b,t}=j;if(t=='weld'||t=='wire')return[a.position,b.position];if(t=='pin'){const p=a?wp(a,j.pa):wp(b,j.pb);return[p,p]}if(t=='pulley')return[wp(a,j.pa),j.P];return[wp(a,j.pa),wp(b,j.pb)]}
+function ds(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy||1,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
+const nearJ=p=>joints.find(j=>{const[a,b]=ends(j);return ds(p,a,b)<14/Z});
+const pick=p=>Query.point(items,p).pop()||null;
+/* ---------- input ---------- */
+function pinAt(p){const bs=Query.point(items,p),a=bs.pop(),b=bs.pop(),w={x:p.x,y:p.y};if(!a)return hint('Click on an object to pin it.');link(b?{t:'pin',a:b,pa:loc(b,w),b:a,pb:loc(a,w)}:{t:'pin',a:null,pa:w,b:a,pb:loc(a,w)})}
+function conn(p){pend.push({b:pick(p),p:{x:p.x,y:p.y}});const n=tool=='pulley'?3:2;if(pend.length<n)return hint(tool=='pulley'&&pend.length==1?'Now click weight B.':'Now click the second point.');
+const[x,y,z]=pend;pend=[];
+if(tool=='rope'||tool=='spring'){if(!x.b&&!y.b)return hint('Attach at least one end to an object.');const sp=tool=='spring';link({t:tool,a:x.b,pa:loc(x.b,x.p),b:y.b,pb:loc(y.b,y.p),len:Math.max(10,dist(x.p,y.p)),k:sp?.03:1,d:sp?.03:.05})}
+else if(tool=='weld'){if(x.b&&y.b&&x.b!=y.b)link({t:'weld',a:x.b,b:y.b});else if(x.b||y.b){Body.setStatic(x.b||y.b,true);showSel()}}
+else if(tool=='wire'){const T=['switch','plate'];if(x.b&&y.b&&T.includes(x.b.k)&&!T.includes(y.b.k)){if(!NM.includes(y.b.k)&&!y.b.mot.en)setMotor(y.b,true);link({t:'wire',a:x.b,b:y.b})}else hint('Wire from a switch or plate to a motor or emitter.')}
+else if(x.b&&y.b)link({t:'pulley',a:x.b,pa:loc(x.b,x.p),b:y.b,pb:loc(y.b,y.p),P:z.p});else hint('Pulley needs two objects.')}
+function spawn(p){const s={kind:tool,x:p.x,y:p.y,size:mat.size,teeth:mat.teeth,den:mat.den,res:mat.res,fri:mat.fri,st:mat.st};
+if(tool=='gear'){const g=items.filter(o=>o.k=='gear').map(o=>[dist(o.position,p)-o.R-mat.teeth*5,o]).sort((a,b)=>a[0]-b[0])[0];if(g&&g[0]<40)return mesh(g[1],mat.teeth,Math.atan2(p.y-g[1].position.y,p.x-g[1].position.x),mat.den)}add(s)}
+cv.addEventListener('pointerdown',e=>{const p={x:e.clientX/Z,y:e.clientY/Z};mouse=p;
+if(tool=='select'){const b=pick(p);if(b){sel=b;selJ=null;if(b.k=='switch')b.act=!b.act;
+if(run&&!b.isStatic){const mc=Cn.create({pointA:p,bodyB:b,pointB:loc(b,p),length:0,stiffness:.12,damping:.1});Cm.add(W,mc);drag={b,mc}}else if(!run)drag={b,o:V.sub(b.position,p)}}
+else{sel=null;selJ=nearJ(p)||null}showSel()}
+else if(tool=='delete'){const b=pick(p);if(b)del(b);else{const j=nearJ(p);j&&dj(j)}}
+else if(tool=='wall')wst=p;else if(tool=='pin')pinAt(p);else if(CN.includes(tool))conn(p);else spawn(p)});
+addEventListener('pointermove',e=>{mouse={x:e.clientX/Z,y:e.clientY/Z};if(!drag)return;if(drag.mc)drag.mc.pointA=mouse;else{const q=V.add(mouse,drag.o);Body.setPosition(drag.b,q);Body.setVelocity(drag.b,{x:0,y:0});Body.setAngularVelocity(drag.b,0);if(drag.b.mp)drag.b.mp.pointA={x:q.x,y:q.y}}});
+addEventListener('pointerup',e=>{if(drag){drag.mc&&Cm.remove(W,drag.mc);drag=null}if(wst){const q={x:e.clientX/Z,y:e.clientY/Z};if(dist(q,wst)>12)wl(wst.x,wst.y,q.x,q.y);wst=null}});
+const rot=(b,a)=>{Body.setAngle(b,b.angle+a);if(!run)Body.setAngularVelocity(b,0)};
+$('ql').onclick=e=>{sel&&rot(sel,-.2618);e.target.blur()};$('qr').onclick=e=>{sel&&rot(sel,.2618);e.target.blur()};$('qd').onclick=e=>{sel?del(sel):selJ&&dj(selJ);e.target.blur()};
+cv.addEventListener('wheel',e=>{e.preventDefault();const b=sel||pick(mouse);if(b)rot(b,Math.sign(e.deltaY)*(e.shiftKey?.02:.1))},{passive:false});
+addEventListener('keydown',e=>{if(e.code=='Space'){e.preventDefault();setRun(!run)}else if(e.key=='r'&&sel)rot(sel,.26);else if(e.key=='Delete'||e.key=='Backspace'){sel?del(sel):selJ&&dj(selJ)}else if(e.key=='Escape'){pend=[];wst=null}});
+/* ---------- presets ---------- */
+const P={
+newton(){const w=vw/2,y=130,r=24,L=240;wl(w-160,y,w+160,y);setS('drag',0);
+for(let i=0;i<5;i++){const px=w+(i-2)*(2*r+1);let bx=px,by=y+L;if(!i){bx=px-L*Math.sin(.9);by=y+L*Math.cos(.9)}const b=add({kind:'circle',x:bx,y:by,size:r,den:3,res:1,fri:0});link({t:'rope',a:null,pa:{x:px,y},b,pb:{x:0,y:0},len:L,k:1,d:.01})}},
+gears(){const x=Math.max(vw/2-170,62),y=vh/2,A=add({kind:'gear',x,y,teeth:10}),B=mesh(A,14,0),C=mesh(B,8,-.9),D=mesh(B,12,.9);
+[B,C,D].forEach(g=>link({t:'pin',a:null,pa:{x:g.position.x,y:g.position.y},b:g,pb:{x:0,y:0}}));setMotor(A,true);A.mot.rpm=20},
+pulley(){const w=vw/2,h=vh;wl(w-40,100,w+40,100);wl(w-220,h-60,w+220,h-60);
+const A=add({kind:'box',x:w-70,y:300,size:34,den:6}),B=add({kind:'box',x:w+70,y:430,size:24,den:1});link({t:'pulley',a:A,pa:{x:0,y:-24},b:B,pb:{x:0,y:-17},P:{x:w,y:118}})},
+rube(){const w=vw/2,h=vh/2;add({kind:'emitter',x:w-300,y:h-220});wl(w-340,h-130,w-60,h-60);const pl=add({kind:'plate',x:w+10,y:h+30});
+const g=add({kind:'gear',x:w+190,y:h,teeth:12}),bar=add({kind:'box',x:w+190,y:h,w:220,h:14,den:2});link({t:'weld',a:g,b:bar});
+link({t:'pin',a:null,pa:{x:w+190,y:h},b:g,pb:{x:0,y:0}});setMotor(g,true);g.mot.rpm=25;link({t:'wire',a:pl,b:g})}};
+function preset(n){setRun(false);clr();setS('gx',0);setS('gy',1);if(n!='newton')setS('drag',.01);P[n]();$('pre').value='';snap=ser()}
+/* ---------- rendering ---------- */
+function coil(p,q){const d=V.sub(q,p),L=V.magnitude(d)||1,n={x:-d.y/L,y:d.x/L},m=Math.max(4,Math.round(L/10)),s=Math.min(9,L/8);cx.beginPath();cx.moveTo(p.x,p.y);for(let i=1;i<m;i++){const t=i/m,o=(i%2?1:-1)*s;cx.lineTo(p.x+d.x*t+n.x*o,p.y+d.y*t+n.y*o)}cx.lineTo(q.x,q.y);cx.stroke()}
+const dot=(p,r,f,s)=>{cx.beginPath();cx.arc(p.x,p.y,r,0,7);if(f){cx.fillStyle=f;cx.fill()}cx.strokeStyle=s;cx.stroke()};
+function drawJ(j){const[p,q]=ends(j),s=j==selJ;cx.lineWidth=s?3:1.8;cx.strokeStyle=s?'#fff':'#c9d1d9';
+if(j.t=='pin'){cx.lineWidth=2;dot(p,5,'#0d1117',s?'#fff':'#f0f6fc');if(!j.a||!j.b){cx.strokeStyle='#8b949e';cx.strokeRect(p.x-8,p.y-8,16,16)}}
+else if(j.t=='weld'){const m=V.mult(V.add(p,q),.5);cx.fillStyle='#f0883e';cx.fillRect(m.x-5,m.y-5,10,10);cx.strokeStyle='#f0883e';cx.setLineDash([2,3]);cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(q.x,q.y);cx.stroke();cx.setLineDash([])}
+else if(j.t=='rope'){const d=dist(p,q);cx.strokeStyle=s?'#fff':'#d2a679';cx.beginPath();cx.moveTo(p.x,p.y);if(d>=j.len-1)cx.lineTo(q.x,q.y);else cx.quadraticCurveTo((p.x+q.x)/2,(p.y+q.y)/2+(j.len-d)*.8,q.x,q.y);cx.stroke();dot(p,3,'#d2a679','#d2a679');dot(q,3,'#d2a679','#d2a679')}
+else if(j.t=='spring'){cx.strokeStyle=s?'#fff':'#56d364';coil(p,q);dot(p,3,'#56d364','#56d364');dot(q,3,'#56d364','#56d364')}
+else if(j.t=='pulley'){const q2=wp(j.b,j.pb);cx.strokeStyle=s?'#fff':'#d2a679';cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(j.P.x,j.P.y);cx.lineTo(q2.x,q2.y);cx.stroke();dot(j.P,9,'#161b22','#f0f6fc');dot(j.P,2,'#f0f6fc','#f0f6fc')}
+else{cx.strokeStyle=j.a.act?'#e3b341':'#6e7681';cx.setLineDash([4,5]);cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(q.x,q.y);cx.stroke();cx.setLineDash([]);dot(p,3,cx.strokeStyle,cx.strokeStyle);dot(q,3,cx.strokeStyle,cx.strokeStyle)}}
+function draw(){const w=vw,h=vh,t=performance.now()/500;cx.fillStyle='#0d1117';cx.fillRect(0,0,w,h);cx.lineWidth=1;
+for(const[s,c]of[[40,'#151b23'],[200,'#212a36']]){cx.strokeStyle=c;cx.beginPath();for(let x=0;x<w;x+=s){cx.moveTo(x+.5,0);cx.lineTo(x+.5,h)}for(let y=0;y<h;y+=s){cx.moveTo(0,y+.5);cx.lineTo(w,y+.5)}cx.stroke()}
+if(env.walls){cx.strokeStyle='#30363d';cx.lineWidth=3;cx.strokeRect(1.5,1.5,w-3,h-3)}
+items.forEach(b=>{const c=COL[b.k],ps=b.parts.length>1?b.parts.slice(1):[b],p=b.position,r=b.R||b.circleRadius||0;
+cx.beginPath();ps.forEach(q=>{q.vertices.forEach((v,i)=>i?cx.lineTo(v.x,v.y):cx.moveTo(v.x,v.y));cx.closePath()});
+cx.fillStyle=c+(b.isStatic?'30':'55');cx.fill();cx.strokeStyle=b==sel?'#fff':c;cx.lineWidth=b==sel?3:1.6;cx.setLineDash(b.isStatic&&b.k!='wall'?[5,4]:[]);cx.stroke();cx.setLineDash([]);cx.lineWidth=1.6;
+if(r){cx.strokeStyle=c;cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(p.x+Math.cos(b.angle)*r*.8,p.y+Math.sin(b.angle)*r*.8);cx.stroke()}
+if(b.isStatic&&b.k!='wall'){cx.strokeStyle='#8b949e';cx.beginPath();cx.moveTo(p.x-4,p.y-4);cx.lineTo(p.x+4,p.y+4);cx.moveTo(p.x+4,p.y-4);cx.lineTo(p.x-4,p.y+4);cx.stroke()}
+if(b.k=='switch')dot(p,5,b.act?'#3fb950':'#f85149','#0d1117');
+if(b.k=='plate'){cx.strokeStyle=b.act?'#3fb950':'#6e7681';cx.lineWidth=3;cx.beginPath();cx.moveTo(p.x-34,p.y-8);cx.lineTo(p.x+34,p.y-8);cx.stroke()}
+if(b.k=='emitter'){cx.save();cx.translate(p.x,p.y);cx.rotate(b.angle);cx.fillStyle=(b.hw?b.sg:b.on)?'#ff9f43':'#555';cx.beginPath();cx.moveTo(-8,-4);cx.lineTo(8,-4);cx.lineTo(0,10);cx.fill();cx.restore()}
+if(b.mot.en){const rr=(r||(b.bounds.max.x-b.bounds.min.x)/2)+14,d=b.mot.dir,a0=(b.run?t*d*3:0)+.5,e=a0+d*4.2,bx=p.x+Math.cos(e)*rr,by=p.y+Math.sin(e)*rr,tg=e+d*Math.PI/2,col=b.run?'#3fb950':'#6e7681';
+cx.strokeStyle=col;cx.fillStyle=col;cx.lineWidth=2;cx.beginPath();cx.arc(p.x,p.y,rr,a0,e,d<0);cx.stroke();
+cx.beginPath();cx.moveTo(bx+Math.cos(tg)*9,by+Math.sin(tg)*9);cx.lineTo(bx+Math.cos(e)*5,by+Math.sin(e)*5);cx.lineTo(bx-Math.cos(e)*5,by-Math.sin(e)*5);cx.fill();dot(p,4,'#0d1117',col)}});
+joints.forEach(drawJ);
+if(drag&&drag.mc){const q=wp(drag.b,drag.mc.pointB);cx.strokeStyle='#58a6ff';cx.lineWidth=1.5;cx.beginPath();cx.moveTo(q.x,q.y);cx.lineTo(mouse.x,mouse.y);cx.stroke()}
+cx.strokeStyle='#58a6ff';cx.lineWidth=2;cx.setLineDash([6,5]);
+if(wst){cx.beginPath();cx.moveTo(wst.x,wst.y);cx.lineTo(mouse.x,mouse.y);cx.stroke()}
+if(pend.length){const l=pend[pend.length-1].p;cx.beginPath();cx.moveTo(l.x,l.y);cx.lineTo(mouse.x,mouse.y);cx.stroke()}cx.setLineDash([])}
+function frame(){if(run)stepN();draw();requestAnimationFrame(frame)}
+if(narrow()){$('lf').classList.add('off');$('rt').classList.add('off')}
+resize();setTool('select');requestAnimationFrame(frame);
+</script></body></html>
